@@ -24,6 +24,7 @@ class ActivationActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityActivationBinding
     private var lastCode = ""
+    private var clockBad = false
 
     private val why: Map<Int, String> = mapOf(
         LicenseCodec.ERR_FORMAT to "这串码不完整",
@@ -59,9 +60,12 @@ class ActivationActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         // 已经有效授权：直接进主功能，不再停留在激活页。
-        if (LicenseStore.isActive(this)) {
-            enterMain()
-            return
+        when (LicenseStore.state(this)) {
+            LicenseStore.State.ACTIVE -> {
+                enterMain()
+                return
+            }
+            else -> Unit
         }
 
         binding = ActivityActivationBinding.inflate(layoutInflater)
@@ -73,6 +77,9 @@ class ActivationActivity : AppCompatActivity() {
         binding.copyDevice.setOnClickListener { copyDeviceCode() }
         binding.activateBtn.setOnClickListener { tryActivate() }
         binding.resultBtn.setOnClickListener { onResultAction() }
+
+        // 系统日期不对：授权记录还在，只是暂时核对不上，提示校准而不是要求重新收码。
+        if (LicenseStore.state(this) == LicenseStore.State.CLOCK_BAD) showClockBad()
     }
 
     private fun bindDeviceCode() {
@@ -149,6 +156,7 @@ class ActivationActivity : AppCompatActivity() {
     }
 
     private fun showResult(err: Int) {
+        clockBad = false
         binding.gateContainer.visibility = android.view.View.GONE
         binding.checkingContainer.visibility = android.view.View.GONE
         binding.resultContainer.visibility = android.view.View.VISIBLE
@@ -164,8 +172,7 @@ class ActivationActivity : AppCompatActivity() {
             binding.resultNote.text = "换手机或重装 App 后，把新的设备码发给卖家，重新激活一次即可。"
             binding.resultNote.setBackgroundColor(0x140B7A4B)
             binding.resultBtn.text = "开始使用"
-            binding.resultBtn.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(getColor(R.color.kf_brand))
+            styleResultButton(primary = true)
         } else {
             binding.heroIcon.background = getDrawable(R.drawable.bg_kf_hero_bad)
             binding.heroIconImg.setImageResource(R.drawable.ic_cross)
@@ -175,17 +182,54 @@ class ActivationActivity : AppCompatActivity() {
             binding.resultNote.text = "怎么办：" + (todo[err] ?: "重新粘贴一次；还是不行就联系卖家。")
             binding.resultNote.setBackgroundColor(0x14C93A16)
             binding.resultBtn.text = "重新粘贴授权码"
-            binding.resultBtn.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(getColor(R.color.kf_surface2))
-            binding.resultBtn.setTextColor(getColor(R.color.kf_brand))
+            styleResultButton(primary = false)
         }
     }
 
+    /** 系统日期异常页：授权记录保留，不要求重新收码。 */
+    private fun showClockBad() {
+        clockBad = true
+        binding.gateContainer.visibility = android.view.View.GONE
+        binding.checkingContainer.visibility = android.view.View.GONE
+        binding.resultContainer.visibility = android.view.View.VISIBLE
+
+        binding.heroIcon.background = getDrawable(R.drawable.bg_kf_hero_bad)
+        binding.heroIconImg.setImageResource(R.drawable.ic_cross)
+        binding.resultTitle.text = "手机时间不对"
+        binding.resultSub.text = "系统日期和真实日期对不上，授权暂时核对不上。"
+        binding.resultCard.visibility = android.view.View.GONE
+        binding.resultNote.text = "怎么办：打开手机「设置 → 日期和时间」，开启「自动设置」，等时间校准后点下面的按钮再看一次。授权还在，不用重新找卖家要码。"
+        binding.resultNote.setBackgroundColor(0x14C93A16)
+        binding.resultBtn.text = "重新检查"
+        styleResultButton(primary = true)
+    }
+
+    private fun styleResultButton(primary: Boolean) {
+        binding.resultBtn.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            getColor(if (primary) R.color.kf_brand else R.color.kf_surface2)
+        )
+        binding.resultBtn.setTextColor(
+            getColor(if (primary) android.R.color.white else R.color.kf_brand)
+        )
+    }
+
     private fun onResultAction() {
+        if (clockBad) {
+            clockBad = false
+            when (LicenseStore.state(this)) {
+                LicenseStore.State.ACTIVE -> enterMain()
+                LicenseStore.State.CLOCK_BAD -> {
+                    showClockBad()
+                    Toast.makeText(this, "时间还没校准，稍等一会儿再试", Toast.LENGTH_SHORT).show()
+                }
+                else -> showGate()
+            }
+            return
+        }
+
         if (LicenseStore.isActive(this)) {
             enterMain()
         } else {
-            binding.resultBtn.setTextColor(getColor(R.color.kf_brand))
             showGate()
             binding.codeInput.requestFocus()
         }
